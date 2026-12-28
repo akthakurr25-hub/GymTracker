@@ -14,7 +14,10 @@ jobs:
           npx --yes create-expo-app@latest ../gym --template blank@sdk-54
           cp App.js ../gym/App.js
           cd ../gym
-          npx expo install expo-sqlite react-native-safe-area-context
+          npx expo install expo-sqlite react-native-safe-area-context expo-image
+          mkdir -p gifs
+          cp "$GITHUB_WORKSPACE"/gifs/*.gif gifs/ 2>/dev/null || true
+          node -e "const fs=require('fs');fs.writeFileSync('gifs.js','export default {'+fs.readdirSync('gifs').filter(f=>f.endsWith('.gif')).map(f=>JSON.stringify(f.slice(0,-4))+':require(\\'./gifs/'+f+'\\')').join(',')+'};')"
           node -e "const f=require('./app.json');Object.assign(f.expo,{name:'GymTracker',userInterfaceStyle:'dark'});f.expo.android={...f.expo.android,package:'com.gymtracker.app'};require('fs').writeFileSync('app.json',JSON.stringify(f))"
           npx expo prebuild -p android --no-install
       - name: Build
