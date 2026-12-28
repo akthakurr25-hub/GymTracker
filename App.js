@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { View, Text as T, TextInput, Pressable, ScrollView, Share, Alert, BackHandler, StatusBar } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as SQLite from 'expo-sqlite';
+import { Image } from 'expo-image';
+import GIFS from './gifs';
 
 const db = SQLite.openDatabaseSync('gym.db');
 db.execSync(`
@@ -58,125 +60,109 @@ const EX = Object.values(G).flat();
 const find = n => EX.find(e => e.name === n);
 
 const A = '#a970ff';
-const Text = p => <T {...p} style={[{ color: '#fff', fontSize: 15 }, p.style]} />;
+const slug = n => n.toLowerCase().replace(/'/g, '').replace(/[^a-z0-9]+/g, '-');
+const Gif = ({ n, style }) => GIFS[slug(n)]
+  ? <Image source={GIFS[slug(n)]} contentFit="contain" style={[{ borderRadius: 10 }, style]} />
+  : <View style={[{ borderRadius: 10, backgroundColor: '#201e2a', alignItems: 'center', justifyContent: 'center' }, style]}><Text style={{ color: '#9a97a8', fontSize: 10, textAlign: 'center' }}>No GIF yet</Text></View>;
+const Text = p => <T {...p} style={[{ color: '#fff', fontSize: 16, fontWeight: '700' }, p.style]} />;
 const Sub = p => <Text style={{ color: '#9a97a8', fontSize: 13 }}>{p.children}</Text>;
 const H = p => <Text style={{ fontSize: 20, fontWeight: '700', marginVertical: 10 }}>{p.children}</Text>;
 const card = { backgroundColor: '#15141c', borderRadius: 16, padding: 14, marginBottom: 10 };
 const Card = ({ on, style, children }) => <Pressable onPress={on} style={[card, style]}>{children}</Pressable>;
 const Btn = ({ t, on, ghost }) => <Pressable onPress={on} style={{ backgroundColor: ghost ? '#201e2a' : A, borderRadius: 14, padding: 14, alignItems: 'center', marginVertical: 6 }}><Text style={{ fontWeight: '700', color: ghost ? '#fff' : '#120a1f' }}>{t}</Text></Pressable>;
 const Input = p => <TextInput placeholderTextColor="#6f6c7d" {...p} style={[{ backgroundColor: '#201e2a', color: '#fff', borderRadius: 12, padding: 10, marginVertical: 4 }, p.style]} />;
-const Row = ({ e, on, right }) => <Card on={on} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}><View style={{ flex: 1 }}><Text style={{ fontWeight: '600' }}>{e.name}</Text><Sub>{P[e.m][0]} · {e.eq}</Sub></View>{right || <Text style={{ color: A, fontSize: 24 }}>›</Text>}</Card>;
+db.execSync(`CREATE TABLE IF NOT EXISTS DayMuscles(day INT,muscle TEXT,PRIMARY KEY(day,muscle));
+CREATE TABLE IF NOT EXISTS DayExercises(day INT,muscle TEXT,exercise TEXT,PRIMARY KEY(day,muscle,exercise));`);
+const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const today = () => one("SELECT date('now','localtime') d").d;
+const muscles = day => all('SELECT muscle FROM DayMuscles WHERE day=? ORDER BY rowid', day).map(x => x.muscle);
+const chosen = (day, m) => all('SELECT exercise FROM DayExercises WHERE day=? AND muscle=? ORDER BY rowid', day, m).map(x => x.exercise);
+// sets from the latest date before today, or from today itself
+const logged = (name, isToday) => all(`SELECT s.weight,s.reps,w.date FROM WorkoutSets s JOIN WorkoutSessions w ON w.id=s.session_id WHERE s.exercise_id=?1 AND w.date=(SELECT MAX(w2.date) FROM WorkoutSets s2 JOIN WorkoutSessions w2 ON w2.id=s2.session_id WHERE s2.exercise_id=?1 AND w2.date${isToday ? '=' : '<'}?2) ORDER BY w.id,s.set_number`, name, today());
+const short = s => s.map(x => `${x.weight}×${x.reps}`).join(', ');
 
-const sets = n => all('SELECT s.weight,s.reps,w.completed_at d,w.id FROM WorkoutSets s JOIN WorkoutSessions w ON w.id=s.session_id WHERE s.exercise_id=? ORDER BY w.id,s.set_number', n);
-const lastSets = n => all('SELECT weight,reps FROM WorkoutSets WHERE exercise_id=?1 AND session_id=(SELECT MAX(session_id) FROM WorkoutSets WHERE exercise_id=?1) ORDER BY set_number', n);
+function Week({ go }) {
+  const now = (new Date().getDay() + 6) % 7;
+  return <><H>MY WEEK</H>{DAYS.map((d, i) => <Card key={d} on={() => go('day', { day: i })} style={{ borderWidth: 2, borderColor: i === now ? A : 'transparent' }}>
+    <Text style={{ fontSize: 19 }}>{d}{i === now ? '  • Today' : ''}</Text><Sub>{muscles(i).join(' + ') || 'Tap to add muscles'}</Sub></Card>)}</>;
+}
 
-function Detail({ name, tid }) {
-  const e = find(name), [, sec, steps, bad] = P[e.m];
-  const [prev, setPrev] = useState(() => lastSets(name));
-  const blank = { w: '', r: '' };
-  const [now, setNow] = useState(() => prev.length ? prev.map(p => ({ w: String(p.weight), r: String(p.reps) })) : [blank]);
+function Day({ day, go }) {
+  const [, tick] = useState(0), list = muscles(day);
+  const toggle = m => {
+    if (list.includes(m)) { run('DELETE FROM DayMuscles WHERE day=? AND muscle=?', day, m); run('DELETE FROM DayExercises WHERE day=? AND muscle=?', day, m); }
+    else run('INSERT INTO DayMuscles VALUES(?,?)', day, m);
+    tick(x => x + 1);
+  };
+  return <><H>{DAYS[day]}</H><Sub>Tap a muscle to add or remove it</Sub>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 10 }}>{Object.keys(G).map(m => <Pressable key={m} onPress={() => toggle(m)} style={{ padding: 12, borderRadius: 12, backgroundColor: list.includes(m) ? A : '#201e2a' }}><Text>{list.includes(m) ? '✓ ' : '+ '}{m}</Text></Pressable>)}</View>
+    {list.map(m => <View key={m}><H>{m}</H>
+      {chosen(day, m).map(n => { const p = logged(n); return <Card key={n} on={() => go('detail', { name: n })}><Text>{n}  ›</Text><Sub>{p.length ? `Last ${p[0].date}: ${short(p)}` : 'No previous record'}</Sub></Card>; })}
+      <Btn ghost t={`+ ${m} exercises`} on={() => go('pick', { day, muscle: m })} /></View>)}</>;
+}
+
+function Pick({ day, muscle, go }) {
+  const [, tick] = useState(0), mine = chosen(day, muscle);
+  const toggle = n => { run(mine.includes(n) ? 'DELETE FROM DayExercises WHERE day=? AND muscle=? AND exercise=?' : 'INSERT INTO DayExercises VALUES(?,?,?)', day, muscle, n); tick(x => x + 1); };
+  return <><H>{muscle}</H><Sub>+ adds to {DAYS[day]}. Tap a name to log sets.</Sub>
+    {G[muscle].map(e => <Card key={e.name} on={() => go('detail', { name: e.name })} style={{ flexDirection: 'row', alignItems: 'center' }}>
+      {GIFS[slug(e.name)] && <Gif n={e.name} style={{ width: 52, height: 52, marginRight: 10 }} />}
+      <Text style={{ flex: 1 }}>{e.name}</Text>
+      <Pressable onPress={() => toggle(e.name)} style={{ padding: 8 }}><Text style={{ color: A, fontSize: 26 }}>{mine.includes(e.name) ? '✓' : '+'}</Text></Pressable></Card>)}</>;
+}
+
+function Detail({ name }) {
+  const prev = logged(name), blank = { w: '', r: '' };
+  const [now, setNow] = useState(() => { const t = logged(name, true); return t.length ? t.map(x => ({ w: String(x.weight), r: String(x.reps) })) : (prev.length ? prev : [1]).map(() => blank); });
   const edit = (i, k, v) => setNow(now.map((s, j) => j === i ? { ...s, [k]: v.replace(',', '.') } : s));
   const save = () => {
     const ok = now.filter(s => Number(s.r) > 0 && Number(s.w || 0) >= 0);
     if (!ok.length) return Alert.alert('Enter reps for at least one set');
     db.withTransactionSync(() => {
-      const id = run("INSERT INTO WorkoutSessions(template_id,date,started_at,completed_at) VALUES(?,date('now','localtime'),datetime('now','localtime'),datetime('now','localtime'))", tid ?? null).lastInsertRowId;
+      // saving again on the same day replaces only today's entry
+      run('DELETE FROM WorkoutSets WHERE exercise_id=? AND session_id IN (SELECT id FROM WorkoutSessions WHERE date=?)', name, today());
+      const id = run("INSERT INTO WorkoutSessions(date,completed_at) VALUES(?,datetime('now','localtime'))", today()).lastInsertRowId;
       ok.forEach((s, i) => run('INSERT INTO WorkoutSets(session_id,exercise_id,set_number,weight,reps,completed) VALUES(?,?,?,?,?,1)', id, name, i + 1, Number(s.w) || 0, Math.round(Number(s.r))));
     });
-    setPrev(lastSets(name));
-    Alert.alert('Workout saved');
+    Alert.alert('Saved');
   };
-  return <>
-    <H>{name}</H>
-    <Card><Text style={{ color: A, fontWeight: '700' }}>Previous workout</Text>
-      {prev.length ? prev.map((p, i) => <Text key={i}>Set {i + 1}:  {p.weight} kg × {p.reps}</Text>) : <Sub>No previous record</Sub>}</Card>
-    <Card><Text style={{ color: A, fontWeight: '700' }}>Today's workout</Text>
-      {now.map((s, i) => <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <View style={{ width: 70 }}><Text>Set {i + 1}</Text><Sub>{prev[i] ? `was ${prev[i].weight} kg` : '—'}</Sub></View>
-        <Input style={{ flex: 1 }} keyboardType="decimal-pad" placeholder="kg" value={s.w} onChangeText={v => edit(i, 'w', v)} />
-        <Input style={{ flex: 1 }} keyboardType="number-pad" placeholder="reps" value={s.r} onChangeText={v => edit(i, 'r', v)} />
-        <Text onPress={() => setNow(now.filter((_, j) => j !== i))} style={{ padding: 8 }}>✕</Text>
-      </View>)}
+  return <><H>{name}</H>{GIFS[slug(name)] && <Gif n={name} style={{ height: 200, marginBottom: 10 }} />}
+    <Card><Text style={{ color: A }}>Last time {prev[0]?.date}</Text>{prev.length ? prev.map((p, i) => <Text key={i}>Set {i + 1}:  {p.weight} kg × {p.reps}</Text>) : <Sub>No previous record</Sub>}</Card>
+    <Card><Text style={{ color: A }}>Today</Text>{now.map((s, i) => <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <Text style={{ width: 48 }}>Set {i + 1}</Text>
+      <Input style={{ flex: 1 }} keyboardType="decimal-pad" placeholder="kg" value={s.w} onChangeText={v => edit(i, 'w', v)} />
+      <Input style={{ flex: 1 }} keyboardType="number-pad" placeholder="reps" value={s.r} onChangeText={v => edit(i, 'r', v)} />
+      <Pressable onPress={() => setNow(now.filter((_, j) => j !== i))} style={{ padding: 8 }}><Text>✕</Text></Pressable></View>)}
       <Btn ghost t="+ Add set" on={() => setNow([...now, blank])} /></Card>
-    <Btn t="Save workout" on={save} />
-    <Card><Sub>{e.type} · {e.eq} · {e.group}</Sub><Text>Primary: {P[e.m][0]}{'\n'}Secondary: {sec}</Text>
-      <H>How to do it</H><Text>{steps}</Text><H>Avoid</H><Text>{bad}</Text></Card>
-  </>;
-}
-
-function Routines({ go, id }) {
-  const [, tick] = useState(0), redo = () => tick(x => x + 1);
-  const [name, setName] = useState(''), [q, setQ] = useState('');
-  if (!id) return <><H>My routines</H>
-    <Input placeholder="New routine name" value={name} onChangeText={setName} />
-    <Btn t="Create routine" on={() => name.trim() && go('routines', { id: run('INSERT INTO WorkoutTemplates(name) VALUES(?)', name.trim()).lastInsertRowId })} />
-    {all('SELECT * FROM WorkoutTemplates ORDER BY id').map(t => <Card key={t.id} on={() => go('routines', { id: t.id })}><Text>{t.name}</Text></Card>)}</>;
-  const list = all('SELECT * FROM WorkoutTemplateExercises WHERE template_id=? ORDER BY order_index,id', id);
-  const up = i => { if (i) { const a = [...list]; [a[i - 1], a[i]] = [a[i], a[i - 1]]; a.forEach((x, j) => run('UPDATE WorkoutTemplateExercises SET order_index=? WHERE id=?', j, x.id)); redo(); } };
-  return <><H>{one('SELECT name FROM WorkoutTemplates WHERE id=?', id)?.name}</H>
-    {list.map((x, i) => <Row key={x.id} e={find(x.exercise_id)} on={() => go('detail', { name: x.exercise_id, tid: id })} right={<View style={{ flexDirection: 'row' }}>
-      <Text onPress={() => up(i)} style={{ padding: 10 }}>↑</Text>
-      <Text onPress={() => { run('DELETE FROM WorkoutTemplateExercises WHERE id=?', x.id); redo(); }} style={{ padding: 10 }}>✕</Text></View>} />)}
-    <Input placeholder="Add exercise: search name or muscle group" value={q} onChangeText={setQ} />
-    {q ? EX.filter(e => (e.name + e.group).toLowerCase().includes(q.toLowerCase())).map(e => <Row key={e.group + e.name} e={e} right={<Text style={{ color: A }}>Add</Text>} on={() => { run('INSERT INTO WorkoutTemplateExercises(template_id,exercise_id,order_index) VALUES(?,?,?)', id, e.name, list.length); setQ(''); }} />) : null}
-  </>;
-}
-
-function Exercises({ go, group }) {
-  const [q, setQ] = useState('');
-  const list = q ? EX.filter(e => e.name.toLowerCase().includes(q.toLowerCase())) : G[group];
-  return <><H>{group || 'Exercises'}</H><Input placeholder="Search exercises..." value={q} onChangeText={setQ} />
-    {list ? list.map(e => <Row key={e.group + e.name} e={e} on={() => go('detail', { name: e.name })} />)
-      : Object.keys(G).map(g => <Card key={g} on={() => go('exercises', { group: g })}><Text>{g}</Text><Sub>{G[g].length} exercises</Sub></Card>)}</>;
+    <Btn t="Save" on={save} /></>;
 }
 
 function Progress() {
-  const names = all('SELECT DISTINCT exercise_id n FROM WorkoutSets').map(x => x.n);
-  const [pick, setPick] = useState(names[0]), [key, setKey] = useState('weight');
-  if (!pick) return <><H>Progress</H><Sub>Save a workout to see your progress.</Sub></>;
-  const rows = sets(pick), by = {};
-  rows.forEach(r => (by[r.id] = by[r.id] || []).push(r));
-  const hist = Object.values(by), pts = hist.slice(-8).map(s => Math.max(...s.map(x => x[key]))), max = Math.max(...pts, 1);
-  return <><H>Progress</H>
-    <ScrollView horizontal>{names.map(n => <Card key={n} on={() => setPick(n)} style={{ marginRight: 8, borderWidth: 1, borderColor: n === pick ? A : 'transparent' }}><Text>{n}</Text></Card>)}</ScrollView>
-    <View style={{ flexDirection: 'row', gap: 8 }}>{['weight', 'reps'].map(k => <View key={k} style={{ flex: 1 }}><Btn ghost={k !== key} t={k === 'weight' ? 'Weight' : 'Reps'} on={() => setKey(k)} /></View>)}</View>
-    <Card style={{ flexDirection: 'row', height: 180, alignItems: 'flex-end', gap: 6 }}>{pts.map((v, i) => <View key={i} style={{ flex: 1, alignItems: 'center' }}><Sub>{v}</Sub><View style={{ width: '70%', height: 120 * v / max, backgroundColor: A, borderRadius: 6 }} /></View>)}</Card>
-    <Card><Sub>Best weight</Sub><H>🏆 {Math.max(...rows.map(r => r.weight))} kg</H></Card>
-    {hist.reverse().map(s => <Card key={s[0].id}><Sub>{s[0].d}</Sub><Text>{s.map(x => `${x.weight} kg × ${x.reps}`).join('\n')}</Text></Card>)}</>;
-}
-
-function Profile() {
-  const [u, setU] = useState(() => one('SELECT * FROM Users WHERE id=1'));
-  const set = (k, v) => { setU({ ...u, [k]: v }); run(`UPDATE Users SET ${k}=? WHERE id=1`, v); };
-  const backup = () => Share.share({ message: JSON.stringify(Object.fromEntries(['Users', 'WorkoutTemplates', 'WorkoutTemplateExercises', 'WorkoutSessions', 'WorkoutSets'].map(t => [t, all(`SELECT * FROM ${t}`)]))) });
-  return <><H>Profile</H>
-    <Sub>Name</Sub><Input value={u.name} onChangeText={v => set('name', v)} />
-    <Sub>Experience level</Sub><Input value={u.experience_level} onChangeText={v => set('experience_level', v)} />
-    <Sub>Body weight (kg)</Sub><Input keyboardType="decimal-pad" value={u.body_weight} onChangeText={v => set('body_weight', v)} />
-    <Btn t="Export backup" on={backup} /></>;
-}
-
-function Home({ go }) {
-  const name = one('SELECT name FROM Users WHERE id=1').name;
-  const t = one('SELECT * FROM WorkoutTemplates WHERE id=(SELECT template_id FROM WorkoutSessions WHERE template_id IS NOT NULL ORDER BY id DESC LIMIT 1)') || one('SELECT * FROM WorkoutTemplates ORDER BY id');
-  const days = one('SELECT COUNT(DISTINCT date) n FROM WorkoutSessions').n, vol = one('SELECT TOTAL(weight*reps) n FROM WorkoutSets').n;
-  return <><H>Hello{name ? ', ' + name : ''} 👋</H><Sub>Let's hit the gym!</Sub>
-    <Card on={() => go('routines', { id: t?.id })} style={{ backgroundColor: '#35215c', marginTop: 12, padding: 20 }}><Sub>Today's workout</Sub><H>{t ? t.name : 'Create a routine'}</H><Text style={{ color: A }}>Start workout ›</Text></Card>
-    <Btn ghost t="My routines" on={() => go('routines')} />
-    <H>Muscle groups</H>
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }}>{Object.keys(G).map(g => <Card key={g} on={() => go('exercises', { group: g })} style={{ width: '48%', alignItems: 'center' }}><Text>{g}</Text></Card>)}</View>
-    <Card><Text>{days} workout days · {Math.round(vol)} kg total volume</Text></Card></>;
+  const [back, setBack] = useState(0);
+  const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - back);
+  const month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const rows = all('SELECT w.date,COUNT(*) sets,TOTAL(s.weight*s.reps) kg FROM WorkoutSets s JOIN WorkoutSessions w ON w.id=s.session_id WHERE w.date LIKE ? GROUP BY w.date ORDER BY w.date', month + '%');
+  const max = Math.max(1, ...rows.map(r => r.kg));
+  const backup = () => Share.share({ message: JSON.stringify(Object.fromEntries(['DayMuscles', 'DayExercises', 'WorkoutSessions', 'WorkoutSets'].map(t => [t, all(`SELECT * FROM ${t}`)]))) });
+  return <><H>PROGRESS</H>
+    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+      <Btn ghost t="‹" on={() => setBack(back + 1)} /><Text>{month}</Text><Btn ghost t="›" on={() => setBack(Math.max(0, back - 1))} /></View>
+    <Card><Text>{rows.length} days · {rows.reduce((a, r) => a + r.sets, 0)} sets · {Math.round(rows.reduce((a, r) => a + r.kg, 0))} kg lifted</Text></Card>
+    {rows.length ? rows.map(r => <View key={r.date} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8, gap: 8 }}>
+      <Text style={{ width: 28 }}>{r.date.slice(8)}</Text><View style={{ flex: 1 }}><View style={{ height: 18, borderRadius: 6, backgroundColor: A, width: `${Math.max(2, 100 * r.kg / max)}%` }} /></View>
+      <Sub>{Math.round(r.kg)} kg</Sub></View>) : <Sub>No workouts this month</Sub>}
+    <Btn ghost t="Export backup" on={backup} /></>;
 }
 
 export default function App() {
-  const [stack, setStack] = useState([{ s: 'home' }]);
+  const [stack, setStack] = useState([{ s: 'week' }]);
   const top = stack[stack.length - 1];
   const go = (s, p) => setStack([...stack, { s, ...p }]);
   useEffect(() => BackHandler.addEventListener('hardwareBackPress', () => { if (stack.length < 2) return false; setStack(stack.slice(0, -1)); return true; }).remove, [stack]);
-  const Screen = { home: Home, exercises: Exercises, detail: Detail, routines: Routines, progress: Progress, profile: Profile }[top.s];
-  return <SafeAreaProvider><SafeAreaView style={{ flex: 1, backgroundColor: '#09080d' }}>
+  const Screen = { week: Week, day: Day, pick: Pick, detail: Detail, progress: Progress }[top.s];
+  return <SafeAreaProvider><SafeAreaView style={{ flex: 1, backgroundColor: '#000' }}>
     <StatusBar barStyle="light-content" />
-    <ScrollView key={stack.length + top.s + (top.group || '')} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16 }}><Screen {...top} go={go} /></ScrollView>
-    <View style={{ flexDirection: 'row', borderTopWidth: 1, borderColor: '#201e2a' }}>{['home', 'exercises', 'progress', 'profile'].map(s => <Pressable key={s} onPress={() => setStack([{ s }])} style={{ flex: 1, padding: 14, alignItems: 'center' }}><Text style={{ color: stack[0].s === s ? A : '#9a97a8', textTransform: 'capitalize', fontSize: 13 }}>{s}</Text></Pressable>)}</View>
+    <ScrollView key={stack.length + top.s} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16 }}><Screen {...top} go={go} /></ScrollView>
+    <View style={{ flexDirection: 'row' }}>{[['week', 'MY WEEK'], ['progress', 'PROGRESS']].map(([s, l]) => <Pressable key={s} onPress={() => setStack([{ s }])} style={{ flex: 1, padding: 16, alignItems: 'center' }}><Text style={{ color: stack[0].s === s ? A : '#9a97a8' }}>{l}</Text></Pressable>)}</View>
   </SafeAreaView></SafeAreaProvider>;
 }
